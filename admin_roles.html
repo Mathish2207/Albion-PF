@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanctuary — Gestion des rôles</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/config.js"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="site-logo">Sanctuary</div>
+        <div class="site-subtitle">Gestion des rôles</div>
+    </header>
+
+    <div class="container">
+        <a href="admin.html" class="back-link">Retour admin</a>
+        <h1 class="page-title">Rôles</h1>
+
+        <!-- Formulaire création -->
+        <div class="card">
+            <div class="section-title">Créer un rôle</div>
+            <div id="alert-create" class="alert"></div>
+            <div style="display:flex;gap:1rem;flex-wrap:wrap;">
+                <div class="form-group" style="flex:2;min-width:180px;margin:0;">
+                    <label for="roleName">Nom du rôle</label>
+                    <input type="text" id="roleName" placeholder="Ex: Paladin Rétribution">
+                </div>
+                <div class="form-group" style="flex:1;min-width:130px;margin:0;">
+                    <label for="roleGrp">Groupe</label>
+                    <select id="roleGrp">
+                        <option value="TANK">TANK</option>
+                        <option value="HEAL">HEAL</option>
+                        <option value="DPS">DPS</option>
+                        <option value="SUPPORT">SUPPORT</option>
+                        <option value="BM">BM</option>
+                    </select>
+                </div>
+            </div>
+            <div class="btn-group" style="justify-content:flex-start;margin-top:1rem;">
+                <button class="btn btn-primary" onclick="createRole()">+ Créer</button>
+            </div>
+        </div>
+
+        <!-- Liste -->
+        <div id="roles-container">
+            <div class="loading"><div class="spinner"></div></div>
+        </div>
+    </div>
+
+    <!-- Modal édition -->
+    <div id="modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:100;display:none;align-items:center;justify-content:center;">
+        <div class="card" style="width:100%;max-width:400px;margin:0 1rem;">
+            <div class="section-title">Modifier le rôle</div>
+            <input type="hidden" id="edit-id">
+            <div class="form-group">
+                <label>Nouveau nom</label>
+                <input type="text" id="edit-nom">
+            </div>
+            <div class="form-group">
+                <label>Groupe</label>
+                <select id="edit-grp">
+                    <option value="TANK">TANK</option>
+                    <option value="HEAL">HEAL</option>
+                    <option value="DPS">DPS</option>
+                    <option value="SUPPORT">SUPPORT</option>
+                    <option value="BM">BM</option>
+                </select>
+            </div>
+            <div class="btn-group">
+                <button class="btn btn-primary" onclick="saveEdit()">Sauvegarder</button>
+                <button class="btn" onclick="closeModal()">Annuler</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    Auth.requireAdmin();
+
+    const GROUPS = ['TANK','HEAL','DPS','SUPPORT','BM'];
+
+    async function loadRoles() {
+        const { data: roles } = await db.from('role').select('*').order('grp').order('nom');
+        const container = document.getElementById('roles-container');
+        if (!roles || !roles.length) {
+            container.innerHTML = '<div class="empty-state"><div class="empty-icon">⚔</div><p>Aucun rôle défini.</p></div>';
+            return;
+        }
+        let html = '';
+        GROUPS.forEach(grp => {
+            const grpRoles = roles.filter(r => r.grp === grp);
+            if (!grpRoles.length) return;
+            html += `<div style="margin-bottom:1.5rem;">
+                <div class="section-title"><span class="badge badge-${grp}">${grp}</span></div>
+                <div class="card" style="padding:0;overflow:hidden;">
+                <table class="data-table">
+                    <thead><tr><th>Nom</th><th style="width:160px">Actions</th></tr></thead>
+                    <tbody>`;
+            grpRoles.forEach(r => {
+                html += `<tr>
+                    <td>${r.nom}</td>
+                    <td>
+                        <button class="btn btn-sm" onclick="openEdit(${r.id_role},'${r.nom.replace(/'/g,"\\'")}','${r.grp}')">Modifier</button>
+                        <button class="btn btn-sm btn-danger" onclick="deleteRole(${r.id_role})">Supprimer</button>
+                    </td>
+                </tr>`;
+            });
+            html += '</tbody></table></div></div>';
+        });
+        container.innerHTML = html;
+    }
+
+    async function createRole() {
+        const nom = document.getElementById('roleName').value.trim();
+        const grp = document.getElementById('roleGrp').value;
+        if (!nom) return showAlert('alert-create', 'Entrez un nom.', 'error');
+        const { error } = await db.from('role').insert({ nom, grp });
+        if (error) return showAlert('alert-create', 'Erreur : ' + error.message, 'error');
+        document.getElementById('roleName').value = '';
+        showAlert('alert-create', 'Rôle créé !', 'success');
+        loadRoles();
+    }
+
+    async function deleteRole(id) {
+        if (!confirm('Supprimer ce rôle ?')) return;
+        await db.from('role').delete().eq('id_role', id);
+        loadRoles();
+    }
+
+    function openEdit(id, nom, grp) {
+        document.getElementById('edit-id').value = id;
+        document.getElementById('edit-nom').value = nom;
+        document.getElementById('edit-grp').value = grp;
+        document.getElementById('modal').style.display = 'flex';
+    }
+
+    function closeModal() { document.getElementById('modal').style.display = 'none'; }
+
+    async function saveEdit() {
+        const id  = document.getElementById('edit-id').value;
+        const nom = document.getElementById('edit-nom').value.trim();
+        const grp = document.getElementById('edit-grp').value;
+        if (!nom) return;
+        await db.from('role').update({ nom, grp }).eq('id_role', id);
+        closeModal();
+        loadRoles();
+    }
+
+    function showAlert(elId, msg, type) {
+        const el = document.getElementById(elId);
+        el.textContent = msg;
+        el.className = 'alert show alert-' + type;
+        setTimeout(() => { el.className = 'alert'; }, 4000);
+    }
+
+    loadRoles();
+    </script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanctuary — Désinscription</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/config.js"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="site-logo">Sanctuary</div>
+        <div class="site-subtitle">Désinscription</div>
+    </header>
+
+    <div class="container">
+        <a href="index.html" class="back-link">Retour</a>
+        <h1 class="page-title">Se retirer d'un CTA</h1>
+
+        <div class="card">
+            <div id="alert" class="alert"></div>
+
+            <div class="form-group">
+                <label for="cta">CTA</label>
+                <select id="cta" required>
+                    <option value="">Choisissez un CTA…</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="pseudo">Votre pseudo</label>
+                <input type="text" id="pseudo" placeholder="Votre pseudo en jeu" required>
+            </div>
+
+            <div class="btn-group">
+                <button class="btn btn-danger" onclick="desinscrire()">Se Désinscrire</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    async function init() {
+        const { data: ctas } = await db.from('cta').select('id, nom').order('nom');
+        const sel = document.getElementById('cta');
+        (ctas || []).forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id; opt.textContent = c.nom;
+            sel.appendChild(opt);
+        });
+    }
+
+    function showAlert(msg, type) {
+        const el = document.getElementById('alert');
+        el.textContent = msg;
+        el.className = 'alert show alert-' + type;
+        setTimeout(() => { el.className = 'alert'; }, 4000);
+    }
+
+    async function desinscrire() {
+        const cta_id = document.getElementById('cta').value;
+        const pseudo = document.getElementById('pseudo').value.trim();
+        if (!cta_id) return showAlert('Choisissez un CTA.', 'error');
+        if (!pseudo) return showAlert('Entrez votre pseudo.', 'error');
+
+        if (!confirm(`Se désinscrire du CTA avec le pseudo "${pseudo}" ?`)) return;
+
+        const { error, count } = await db.from('inscription')
+            .delete()
+            .eq('pseudo', pseudo)
+            .eq('cta_id', cta_id);
+
+        if (error) return showAlert('Erreur : ' + error.message, 'error');
+        showAlert('Désinscription effectuée.', 'success');
+        document.getElementById('pseudo').value = '';
+    }
+
+    init();
+    </script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanctuary — Connexion Admin</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/config.js"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="site-logo">Sanctuary</div>
+        <div class="site-subtitle">Espace Administrateur</div>
+    </header>
+
+    <div class="container" style="max-width:420px;">
+        <a href="index.html" class="back-link">Retour</a>
+        <h1 class="page-title">Connexion</h1>
+
+        <div class="card">
+            <div id="alert" class="alert"></div>
+
+            <div class="form-group">
+                <label for="pseudo">Pseudo</label>
+                <input type="text" id="pseudo" placeholder="Identifiant admin" required>
+            </div>
+            <div class="form-group">
+                <label for="pass">Mot de passe</label>
+                <input type="password" id="pass" placeholder="••••••••" required>
+            </div>
+            <div class="btn-group">
+                <button class="btn btn-primary btn-block" onclick="login()">Se connecter</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    // Simple bcrypt-like check via Supabase
+    // Le mot de passe est stocké hashé dans la table connexion
+    // On utilise une vérification côté client avec une librairie bcrypt légère
+    // Pour la production : utiliser Supabase Auth à la place
+
+    async function login() {
+        const pseudo = document.getElementById('pseudo').value.trim();
+        const pass   = document.getElementById('pass').value;
+        if (!pseudo || !pass) return showAlert('Remplissez tous les champs.', 'error');
+
+        const { data, error } = await db.from('connexion').select('pass').eq('pseudo', pseudo).maybeSingle();
+        if (error || !data) return showAlert('Pseudo inconnu.', 'error');
+
+        // Vérification simple hash SHA-256 (à remplacer par bcrypt si besoin)
+        const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pass));
+        const hashHex = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2,'0')).join('');
+
+        if (data.pass === hashHex) {
+            Auth.login();
+            window.location.href = 'admin.html';
+        } else {
+            showAlert('Mot de passe incorrect.', 'error');
+        }
+    }
+
+    function showAlert(msg, type) {
+        const el = document.getElementById('alert');
+        el.textContent = msg;
+        el.className = 'alert show alert-' + type;
+    }
+
+    document.addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+    </script>
+</body>
+</html>

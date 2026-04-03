@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanctuary — Inscription</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/config.js"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="site-logo">Sanctuary</div>
+        <div class="site-subtitle">Inscription</div>
+    </header>
+
+    <div class="container">
+        <a href="index.html" class="back-link">Retour</a>
+
+        <h1 class="page-title">Rejoindre un CTA</h1>
+
+        <div class="card">
+            <div id="alert" class="alert"></div>
+
+            <div class="form-group">
+                <label for="cta">CTA</label>
+                <select id="cta" required>
+                    <option value="">Choisissez un CTA…</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="pseudo">Votre pseudo</label>
+                <input type="text" id="pseudo" placeholder="Votre pseudo en jeu" required>
+            </div>
+
+            <div id="roles-section" style="display:none">
+                <div class="section-title">Rôles que vous pouvez jouer</div>
+
+                <div id="roles-TANK"   style="margin-bottom:1.2rem; display:none">
+                    <p style="font-family:'Cinzel',serif;font-size:0.75rem;letter-spacing:0.1em;color:var(--tank);margin-bottom:0.5rem;">⚔ TANK</p>
+                    <div class="role-checkbox-grid" id="grid-TANK"></div>
+                </div>
+                <div id="roles-HEAL"   style="margin-bottom:1.2rem; display:none">
+                    <p style="font-family:'Cinzel',serif;font-size:0.75rem;letter-spacing:0.1em;color:var(--heal);margin-bottom:0.5rem;">✚ HEAL</p>
+                    <div class="role-checkbox-grid" id="grid-HEAL"></div>
+                </div>
+                <div id="roles-DPS"    style="margin-bottom:1.2rem; display:none">
+                    <p style="font-family:'Cinzel',serif;font-size:0.75rem;letter-spacing:0.1em;color:var(--dps);margin-bottom:0.5rem;">⚡ DPS</p>
+                    <div class="role-checkbox-grid" id="grid-DPS"></div>
+                </div>
+                <div id="roles-SUPPORT" style="margin-bottom:1.2rem; display:none">
+                    <p style="font-family:'Cinzel',serif;font-size:0.75rem;letter-spacing:0.1em;color:var(--support);margin-bottom:0.5rem;">✦ SUPPORT</p>
+                    <div class="role-checkbox-grid" id="grid-SUPPORT"></div>
+                </div>
+                <div id="roles-BM"     style="margin-bottom:1.2rem; display:none">
+                    <p style="font-family:'Cinzel',serif;font-size:0.75rem;letter-spacing:0.1em;color:var(--bm);margin-bottom:0.5rem;">◈ BM</p>
+                    <div class="role-checkbox-grid" id="grid-BM"></div>
+                </div>
+            </div>
+
+            <div class="btn-group">
+                <button class="btn btn-primary" onclick="inscrire()">S'inscrire</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    async function init() {
+        // Charger les CTAs
+        const { data: ctas } = await db.from('cta').select('id, nom').order('nom');
+        const sel = document.getElementById('cta');
+        (ctas || []).forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id; opt.textContent = c.nom;
+            sel.appendChild(opt);
+        });
+
+        // Charger les rôles
+        const { data: roles } = await db.from('role').select('*').order('nom');
+        const groups = ['TANK','HEAL','DPS','SUPPORT','BM'];
+        groups.forEach(grp => {
+            const grpRoles = (roles || []).filter(r => r.grp === grp);
+            if (!grpRoles.length) return;
+            document.getElementById('roles-' + grp).style.display = 'block';
+            const grid = document.getElementById('grid-' + grp);
+            grpRoles.forEach(r => {
+                const label = document.createElement('label');
+                label.className = 'role-checkbox-item';
+                label.innerHTML = `<input type="checkbox" value="${r.id_role}"> ${r.nom}`;
+                label.querySelector('input').addEventListener('change', e => {
+                    label.classList.toggle('checked', e.target.checked);
+                });
+                grid.appendChild(label);
+            });
+        });
+        document.getElementById('roles-section').style.display = 'block';
+    }
+
+    function showAlert(msg, type) {
+        const el = document.getElementById('alert');
+        el.textContent = msg;
+        el.className = 'alert show alert-' + type;
+        setTimeout(() => { el.className = 'alert'; }, 4000);
+    }
+
+    async function inscrire() {
+        const cta_id = document.getElementById('cta').value;
+        const pseudo = document.getElementById('pseudo').value.trim();
+        if (!cta_id) return showAlert('Choisissez un CTA.', 'error');
+        if (!pseudo) return showAlert('Entrez votre pseudo.', 'error');
+
+        const checked = [...document.querySelectorAll('.role-checkbox-item input:checked')];
+        const joue = checked.map(c => c.value).join(',');
+
+        // Vérifier si déjà inscrit
+        const { data: existing } = await db.from('inscription')
+            .select('id').eq('pseudo', pseudo).eq('cta_id', cta_id).maybeSingle();
+
+        let error;
+        if (existing) {
+            ({ error } = await db.from('inscription').update({ joue }).eq('id', existing.id));
+        } else {
+            ({ error } = await db.from('inscription').insert({ pseudo, cta_id, joue }));
+        }
+
+        if (error) return showAlert('Erreur : ' + error.message, 'error');
+        showAlert('Inscription enregistrée avec succès !', 'success');
+        document.getElementById('pseudo').value = '';
+        document.querySelectorAll('.role-checkbox-item input').forEach(c => { c.checked = false; });
+        document.querySelectorAll('.role-checkbox-item').forEach(l => l.classList.remove('checked'));
+    }
+
+    init();
+    </script>
+</body>
+</html>

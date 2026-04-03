@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanctuary — Voir les PF</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/config.js"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="site-logo">Sanctuary</div>
+        <div class="site-subtitle">Composition des groupes</div>
+    </header>
+
+    <div class="container-wide">
+        <a href="index.html" class="back-link">Retour</a>
+        <h1 class="page-title">Groupes (PF)</h1>
+
+        <div class="card" style="max-width:400px;margin:0 auto 2rem;">
+            <div class="form-group">
+                <label for="cta">Selectionner un CTA</label>
+                <select id="cta" onchange="loadPF()">
+                    <option value="">Choisissez un CTA...</option>
+                </select>
+            </div>
+        </div>
+
+        <div id="result"></div>
+    </div>
+
+    <script>
+    var allRoles = [];
+
+    async function init() {
+        // Charger les roles pour avoir nom -> grp
+        var resRoles = await db.from('role').select('id_role, nom, grp');
+        allRoles = resRoles.data || [];
+
+        // Charger les CTAs
+        var resCTAs = await db.from('cta').select('id, nom').order('nom');
+        var sel = document.getElementById('cta');
+        (resCTAs.data || []).forEach(function(c) {
+            var opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = c.nom;
+            sel.appendChild(opt);
+        });
+    }
+
+    async function loadPF() {
+        var cta_id = document.getElementById('cta').value;
+        var result = document.getElementById('result');
+        if (!cta_id) { result.innerHTML = ''; return; }
+
+        result.innerHTML = '<div class="loading"><div class="spinner"></div><br>Chargement...</div>';
+
+        // 1. Recuperer le CTA et sa compo
+        var resCTA = await db.from('cta').select('id, nom, compo_id, compo(name)').eq('id', cta_id).single();
+        if (resCTA.error || !resCTA.data) {
+            result.innerHTML = '<div class="alert show alert-error">Erreur chargement CTA.</div>';
+            return;
+        }
+        var cta = resCTA.data;
+
+        // 2. Recuperer les slots de la compo (sans join invalide)
+        var resPersons = await db.from('persons')
+            .select('person_number, role')
+            .eq('compo_id', cta.compo_id)
+            .order('person_number');
+        var persons = resPersons.data || [];
+
+        // 3. Recuperer les PF assignes
+        var resPF = await db.from('pf').select('role, personne').eq('cta_id', cta_id).order('role');
+        var pfMap = {};
+        (resPF.data || []).forEach(function(p) { pfMap[Number(p.role)] = p.personne; });
+
+        if (!persons.length) {
+            result.innerHTML = '<div class="empty-state"><div class="empty-icon">o</div><p>Aucune composition trouvee.</p></div>';
+            return;
+        }
+
+        // 4. Map nom -> grp depuis allRoles
+        var roleNameToGrp = {};
+        allRoles.forEach(function(r) { roleNameToGrp[r.nom] = r.grp; });
+
+        // 5. Affichage par groupes de 20
+        var compoName = cta.compo ? cta.compo.name : '';
+        var html = '<h2 style="font-family:Cinzel,serif;font-size:1rem;letter-spacing:0.2em;text-transform:uppercase;'
+            + 'color:var(--text-muted);text-align:center;margin-bottom:1.5rem;">'
+            + compoName + ' — ' + cta.nom + '</h2>';
+        html += '<div class="pf-grid">';
+
+        var chunkSize = 20;
+        for (var i = 0; i < persons.length; i += chunkSize) {
+            var chunk = persons.slice(i, i + chunkSize);
+            var pfNum = Math.floor(i / chunkSize) + 1;
+            html += '<div class="pf-block"><div class="pf-block-header">PF ' + pfNum + '</div>';
+            chunk.forEach(function(p, idx) {
+                var slotIndex = i + idx;
+                var personne  = pfMap[slotIndex] || '';
+                var grp       = roleNameToGrp[p.role] || '';
+                html += '<div class="pf-block-row">'
+                    + '<span class="badge badge-' + grp + '">' + p.role + '</span>'
+                    + (personne && personne.trim()
+                        ? '<span class="pf-person">' + personne + '</span>'
+                        : '<span class="pf-empty">—</span>')
+                    + '</div>';
+            });
+            html += '</div>';
+        }
+        html += '</div>';
+        result.innerHTML = html;
+    }
+
+    init();
+    </script>
+</body>
+</html>

@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanctuary — Compositions</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/config.js"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="site-logo">Sanctuary</div>
+        <div class="site-subtitle">Gestion des compositions</div>
+    </header>
+
+    <!-- VUE LISTE -->
+    <div class="container" id="list-view">
+        <a href="admin.html" class="back-link">Retour admin</a>
+        <h1 class="page-title">Compositions</h1>
+
+        <div class="card">
+            <div class="section-title">Nouvelle composition</div>
+            <div id="alert-create" class="alert"></div>
+            <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end;">
+                <div class="form-group" style="flex:2;margin:0;">
+                    <label>Nom</label>
+                    <input type="text" id="compoName" placeholder="Ex: Raid 40 joueurs">
+                </div>
+                <div class="form-group" style="flex:1;min-width:120px;margin:0;">
+                    <label>Nb de slots</label>
+                    <input type="number" id="numPeople" min="1" max="200" placeholder="40">
+                </div>
+            </div>
+            <div class="btn-group" style="justify-content:flex-start;margin-top:1rem;">
+                <button class="btn btn-primary" onclick="showRoleAssign()">Suivant →</button>
+            </div>
+        </div>
+
+        <div id="compos-container">
+            <div class="loading"><div class="spinner"></div></div>
+        </div>
+    </div>
+
+    <!-- VUE ASSIGNATION (creation ET modification) -->
+    <div class="container-wide" id="assign-view" style="display:none;">
+        <a href="#" class="back-link" onclick="cancelAssign(); return false;">Retour a la liste</a>
+        <h1 class="page-title" id="assign-title">Assignation des roles</h1>
+        <div id="alert-assign" class="alert"></div>
+        <div id="assign-tables" style="display:flex;flex-wrap:wrap;gap:1rem;justify-content:center;margin-bottom:2rem;"></div>
+        <div class="btn-group">
+            <button class="btn btn-primary" id="save-btn" onclick="saveCompo()">Enregistrer</button>
+            <button class="btn" onclick="cancelAssign()">Annuler</button>
+        </div>
+    </div>
+
+    <!-- VUE DETAIL -->
+    <div class="container-wide" id="detail-view" style="display:none;">
+        <a href="#" class="back-link" onclick="backToList(); return false;">Retour a la liste</a>
+        <h1 class="page-title" id="detail-title"></h1>
+        <div id="detail-content"></div>
+        <div class="btn-group">
+            <button class="btn btn-primary" id="edit-btn" onclick="startEdit()">Modifier les roles</button>
+            <button class="btn btn-danger" onclick="deleteCurrentCompo()">Supprimer</button>
+        </div>
+    </div>
+
+    <script>
+    Auth.requireAdmin();
+
+    var currentCompoId = null;
+    var allRoles       = [];
+    var pendingName    = '';
+    var pendingNum     = 0;
+    var editMode       = false;   // false = creation, true = modification
+
+    async function init() {
+        var res = await db.from('role').select('id_role, nom, grp').order('nom');
+        allRoles = res.data || [];
+        loadCompos();
+    }
+
+    // ── LISTE ────────────────────────────────────────────────
+    async function loadCompos() {
+        var res = await db.from('compo').select('id, name').order('name');
+        var container = document.getElementById('compos-container');
+        var compos = res.data || [];
+
+        if (!compos.length) {
+            container.innerHTML = '<div class="empty-state"><div class="empty-icon">o</div><p>Aucune composition creee.</p></div>';
+            return;
+        }
+        var html = '<div class="card" style="padding:0;overflow:hidden;"><table class="data-table">'
+            + '<thead><tr><th>Nom</th><th style="width:220px">Actions</th></tr></thead><tbody>';
+        compos.forEach(function(c) {
+            html += '<tr>'
+                + '<td><strong>' + c.name + '</strong></td>'
+                + '<td>'
+                + '<button class="btn btn-sm" onclick="viewCompo(' + c.id + ')">Voir</button> '
+                + '<button class="btn btn-sm btn-danger" onclick="deleteCompo(' + c.id + ')">Supprimer</button>'
+                + '</td></tr>';
+        });
+        html += '</tbody></table></div>';
+        container.innerHTML = html;
+    }
+
+    // ── CREATION : etape 1 ───────────────────────────────────
+    function showRoleAssign() {
+        var name = document.getElementById('compoName').value.trim();
+        var num  = parseInt(document.getElementById('numPeople').value);
+        if (!name) { showAlert('alert-create', 'Entrez un nom.', 'error'); return; }
+        if (!num || num < 1) { showAlert('alert-create', 'Entrez un nombre valide.', 'error'); return; }
+
+        pendingName = name;
+        pendingNum  = num;
+        editMode    = false;
+
+        document.getElementById('assign-title').textContent = '"' + name + '" — ' + num + ' slot(s)';
+        document.getElementById('save-btn').textContent = 'Enregistrer la composition';
+        buildSlotTables(num, []);
+
+        document.getElementById('list-view').style.display   = 'none';
+        document.getElementById('assign-view').style.display = 'block';
+    }
+
+    // ── MODIFICATION : charger les slots existants ───────────
+    async function startEdit() {
+        if (!currentCompoId) return;
+
+        var resPersons = await db.from('persons')
+            .select('id, person_number, role')
+            .eq('compo_id', currentCompoId)
+            .order('person_number');
+        var persons = resPersons.data || [];
+        if (!persons.length) return;
+
+        pendingName = document.getElementById('detail-title').textContent;
+        pendingNum  = persons.length;
+        editMode    = true;
+
+        document.getElementById('assign-title').textContent = 'Modifier "' + pendingName + '" — ' + pendingNum + ' slot(s)';
+        document.getElementById('save-btn').textContent = 'Enregistrer les modifications';
+        buildSlotTables(pendingNum, persons);
+
+        document.getElementById('detail-view').style.display = 'none';
+        document.getElementById('assign-view').style.display = 'block';
+    }
+
+    // ── CONSTRUCTION DES TABLES DE SLOTS ────────────────────
+    function buildSlotTables(num, existingPersons) {
+        // existingPersons = tableau { person_number, role }
+        var roleMap = {};
+        existingPersons.forEach(function(p) { roleMap[p.person_number] = p.role; });
+
+        var options = allRoles.map(function(r) {
+            return '<option value="' + r.nom + '">' + r.nom + '</option>';
+        }).join('');
+
+        var container = document.getElementById('assign-tables');
+        container.innerHTML = '';
+        var nbPF = Math.ceil(num / 20);
+
+        for (var pf = 0; pf < nbPF; pf++) {
+            var start = pf * 20;
+            var end   = Math.min(start + 20, num);
+            var html  = '<div class="card" style="padding:0;overflow:hidden;min-width:240px;">'
+                + '<div class="pf-block-header">PF ' + (pf + 1) + '</div>'
+                + '<table class="data-table" style="margin:0;">'
+                + '<thead><tr><th style="width:40px">#</th><th>Role</th></tr></thead><tbody>';
+
+            for (var i = start; i < end; i++) {
+                var slotNum      = i + 1;
+                var currentRole  = roleMap[slotNum] || '';
+                // Construire les options avec selection pre-remplie
+                var opts = '<option value="">— choisir —</option>';
+                allRoles.forEach(function(r) {
+                    var sel = (r.nom === currentRole) ? ' selected' : '';
+                    opts += '<option value="' + r.nom + '"' + sel + '>' + r.nom + '</option>';
+                });
+                html += '<tr>'
+                    + '<td style="color:var(--text-muted)">' + slotNum + '</td>'
+                    + '<td><select data-slot="' + i + '" style="padding:0.3rem 0.5rem;font-size:0.85rem;width:100%;">'
+                    + opts + '</select></td></tr>';
+            }
+
+            html += '</tbody></table></div>';
+            container.innerHTML += html;
+        }
+    }
+
+    // ── SAUVEGARDE (creation ou modif) ───────────────────────
+    async function saveCompo() {
+        var name = pendingName;
+        var num  = pendingNum;
+
+        if (!name || !num) {
+            showAlert('alert-assign', 'Donnees manquantes.', 'error');
+            return;
+        }
+
+        var selects = document.querySelectorAll('#assign-tables select[data-slot]');
+        var slots   = [];
+        var ok      = true;
+
+        selects.forEach(function(sel) {
+            if (!ok) return;
+            if (!sel.value) {
+                showAlert('alert-assign', 'Le slot n' + (parseInt(sel.dataset.slot) + 1) + ' n\'a pas de role.', 'error');
+                ok = false;
+                return;
+            }
+            slots.push({ person_number: parseInt(sel.dataset.slot) + 1, role: sel.value });
+        });
+        if (!ok) return;
+
+        if (editMode) {
+            // ── MODIFICATION ──
+            // Supprimer les anciens slots et reinserrer
+            var resDel = await db.from('persons').delete().eq('compo_id', currentCompoId);
+            if (resDel.error) {
+                showAlert('alert-assign', 'Erreur suppression anciens slots : ' + resDel.error.message, 'error');
+                return;
+            }
+            var newPersons = slots.map(function(s) {
+                return { compo_id: currentCompoId, person_number: s.person_number, role: s.role };
+            });
+            var resIns = await db.from('persons').insert(newPersons);
+            if (resIns.error) {
+                showAlert('alert-assign', 'Erreur mise a jour slots : ' + resIns.error.message, 'error');
+                return;
+            }
+            showAlert('alert-assign', 'Composition modifiee !', 'success');
+            setTimeout(function() {
+                document.getElementById('assign-view').style.display = 'none';
+                viewCompo(currentCompoId);
+            }, 1200);
+
+        } else {
+            // ── CREATION ──
+            var resCompo = await db.from('compo').insert({ name: name }).select('id, name').single();
+            if (resCompo.error) {
+                showAlert('alert-assign', 'Erreur creation compo : ' + resCompo.error.message, 'error');
+                return;
+            }
+            var compoId  = resCompo.data.id;
+            var persons  = slots.map(function(s) {
+                return { compo_id: compoId, person_number: s.person_number, role: s.role };
+            });
+            var resPersons = await db.from('persons').insert(persons);
+            if (resPersons.error) {
+                await db.from('compo').delete().eq('id', compoId);
+                showAlert('alert-assign', 'Erreur slots : ' + resPersons.error.message, 'error');
+                return;
+            }
+            showAlert('alert-assign', 'Composition "' + name + '" creee avec ' + num + ' slots !', 'success');
+            document.getElementById('compoName').value = '';
+            document.getElementById('numPeople').value = '';
+            pendingName = '';
+            pendingNum  = 0;
+            setTimeout(function() { cancelAssign(); loadCompos(); }, 1500);
+        }
+    }
+
+    function cancelAssign() {
+        document.getElementById('assign-view').style.display = 'none';
+        if (editMode && currentCompoId) {
+            document.getElementById('detail-view').style.display = 'block';
+        } else {
+            document.getElementById('list-view').style.display = 'block';
+        }
+        editMode = false;
+    }
+
+    // ── VUE DETAIL ───────────────────────────────────────────
+    async function viewCompo(id) {
+        currentCompoId = id;
+        document.getElementById('detail-content').innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+        document.getElementById('list-view').style.display   = 'none';
+        document.getElementById('detail-view').style.display = 'block';
+
+        var resCompo = await db.from('compo').select('name').eq('id', id).single();
+        var compoName = resCompo.data ? resCompo.data.name : ('Composition #' + id);
+        document.getElementById('detail-title').textContent = compoName;
+
+        var res = await db.from('persons').select('person_number, role').eq('compo_id', id).order('person_number');
+        var persons = res.data || [];
+
+        if (!persons.length) {
+            document.getElementById('detail-content').innerHTML = '<div class="empty-state"><p>Aucun slot.</p></div>';
+            return;
+        }
+
+        var roleNameToGrp = {};
+        allRoles.forEach(function(r) { roleNameToGrp[r.nom] = r.grp; });
+
+        var chunkSize = 20;
+        var html = '<div class="pf-grid">';
+        for (var i = 0; i < persons.length; i += chunkSize) {
+            var chunk = persons.slice(i, i + chunkSize);
+            html += '<div class="pf-block"><div class="pf-block-header">PF ' + (Math.floor(i / chunkSize) + 1) + '</div>';
+            chunk.forEach(function(p) {
+                var grp = roleNameToGrp[p.role] || '';
+                html += '<div class="pf-block-row">'
+                    + '<span style="color:var(--text-muted);font-size:0.75rem;min-width:24px">' + p.person_number + '</span>'
+                    + '<span class="badge badge-' + grp + '">' + p.role + '</span>'
+                    + '</div>';
+            });
+            html += '</div>';
+        }
+        html += '</div>';
+        document.getElementById('detail-content').innerHTML = html;
+    }
+
+    function backToList() {
+        document.getElementById('detail-view').style.display = 'none';
+        document.getElementById('list-view').style.display   = 'block';
+        currentCompoId = null;
+        loadCompos();
+    }
+
+    async function deleteCurrentCompo() {
+        if (!currentCompoId) return;
+        if (!confirm('Supprimer cette composition ? Les CTAs associes seront aussi supprimes.')) return;
+        await db.from('compo').delete().eq('id', currentCompoId);
+        backToList();
+    }
+
+    async function deleteCompo(id) {
+        if (!confirm('Supprimer cette composition ?')) return;
+        await db.from('compo').delete().eq('id', id);
+        loadCompos();
+    }
+
+    function showAlert(elId, msg, type) {
+        var el = document.getElementById(elId);
+        el.textContent = msg;
+        el.className   = 'alert show alert-' + type;
+        setTimeout(function() { el.className = 'alert'; }, 5000);
+    }
+
+    init();
+    </script>
+</body>
+</html>

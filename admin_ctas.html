@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sanctuary — CTAs</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/config.js"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="site-logo">Sanctuary</div>
+        <div class="site-subtitle">Gestion des CTAs</div>
+    </header>
+
+    <!-- VUE LISTE -->
+    <div class="container" id="list-view">
+        <a href="admin.html" class="back-link">Retour admin</a>
+        <h1 class="page-title">CTAs</h1>
+
+        <div class="card">
+            <div class="section-title">Creer un CTA</div>
+            <div id="alert-create" class="alert"></div>
+            <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end;">
+                <div class="form-group" style="flex:2;margin:0;">
+                    <label>Nom du CTA</label>
+                    <input type="text" id="ctaName" placeholder="Ex: Raid Lundi 20h">
+                </div>
+                <div class="form-group" style="flex:2;margin:0;">
+                    <label>Composition associee</label>
+                    <select id="ctaCompo">
+                        <option value="">Choisissez...</option>
+                    </select>
+                </div>
+            </div>
+            <div class="btn-group" style="justify-content:flex-start;margin-top:1rem;">
+                <button class="btn btn-primary" onclick="createCTA()">+ Creer</button>
+            </div>
+        </div>
+
+        <div id="ctas-container">
+            <div class="loading"><div class="spinner"></div></div>
+        </div>
+    </div>
+
+    <!-- VUE ASSIGNATION PF -->
+    <div class="container-wide" id="assign-view" style="display:none;">
+        <a href="#" class="back-link" onclick="backToList(); return false;">Retour a la liste</a>
+        <h1 class="page-title" id="assign-title"></h1>
+        <div id="alert-assign" class="alert"></div>
+
+        <div style="display:flex;gap:1.5rem;flex-wrap:wrap;align-items:flex-start;">
+
+            <!-- Tableau principal -->
+            <div style="flex:3;min-width:300px;">
+                <div class="card" style="padding:0;overflow:auto;">
+                    <table class="data-table" style="min-width:480px;">
+                        <thead><tr>
+                            <th style="width:50px">PF</th>
+                            <th>Role</th>
+                            <th>Joueur assigne</th>
+                        </tr></thead>
+                        <tbody id="assign-tbody"></tbody>
+                    </table>
+                </div>
+                <div class="btn-group">
+                    <button class="btn btn-primary" onclick="savePF()">Enregistrer les PF</button>
+                </div>
+            </div>
+
+            <!-- Liste inscrits -->
+            <div style="flex:1;min-width:200px;">
+                <div class="card">
+                    <div class="section-title">Inscrits</div>
+                    <div id="inscrits-list"><div class="loading"><div class="spinner"></div></div></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    Auth.requireAdmin();
+
+    var currentCTAId   = null;
+    var currentCompoId = null;
+    var allRoles       = [];  // liste complete des roles depuis la table role
+    var currentPersons = [];  // slots de la compo
+
+    // ── INIT ────────────────────────────────────────────────
+    async function init() {
+        // Charger tous les roles pour avoir id_role <-> nom <-> grp
+        var resRoles = await db.from('role').select('id_role, nom, grp').order('nom');
+        allRoles = resRoles.data || [];
+
+        // Charger les compos pour le select de creation
+        var resCompos = await db.from('compo').select('id, name').order('name');
+        var sel = document.getElementById('ctaCompo');
+        (resCompos.data || []).forEach(function(c) {
+            var opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = c.name;
+            sel.appendChild(opt);
+        });
+
+        loadCTAs();
+    }
+
+    // ── LISTE ────────────────────────────────────────────────
+    async function loadCTAs() {
+        var res = await db.from('cta').select('id, nom, compo_id, compo(name)').order('nom');
+        var container = document.getElementById('ctas-container');
+        var ctas = res.data || [];
+
+        if (!ctas.length) {
+            container.innerHTML = '<div class="empty-state"><div class="empty-icon">o</div><p>Aucun CTA cree.</p></div>';
+            return;
+        }
+
+        var html = '<div class="card" style="padding:0;overflow:hidden;"><table class="data-table">'
+            + '<thead><tr><th>Composition</th><th>CTA</th><th style="width:200px">Actions</th></tr></thead><tbody>';
+        ctas.forEach(function(c) {
+            var compoName = c.compo ? c.compo.name : '—';
+            html += '<tr>'
+                + '<td>' + compoName + '</td>'
+                + '<td><strong>' + c.nom + '</strong></td>'
+                + '<td>'
+                + '<button class="btn btn-sm" onclick="openAssign(' + c.id + ')">Assigner</button> '
+                + '<button class="btn btn-sm btn-danger" onclick="deleteCTA(' + c.id + ')">Supprimer</button>'
+                + '</td></tr>';
+        });
+        html += '</tbody></table></div>';
+        container.innerHTML = html;
+    }
+
+    // ── CREATION CTA ─────────────────────────────────────────
+    async function createCTA() {
+        var nom      = document.getElementById('ctaName').value.trim();
+        var compo_id = document.getElementById('ctaCompo').value;
+        if (!nom)      return showAlert('alert-create', 'Entrez un nom.', 'error');
+        if (!compo_id) return showAlert('alert-create', 'Choisissez une composition.', 'error');
+
+        var res = await db.from('cta').insert({ nom: nom, compo_id: compo_id });
+        if (res.error) return showAlert('alert-create', 'Erreur : ' + res.error.message, 'error');
+
+        document.getElementById('ctaName').value = '';
+        showAlert('alert-create', 'CTA cree !', 'success');
+        loadCTAs();
+    }
+
+    async function deleteCTA(id) {
+        if (!confirm('Supprimer ce CTA ?')) return;
+        await db.from('pf').delete().eq('cta_id', id);
+        await db.from('inscription').delete().eq('cta_id', id);
+        await db.from('cta').delete().eq('id', id);
+        loadCTAs();
+    }
+
+    // ── OUVERTURE ASSIGNATION ────────────────────────────────
+    async function openAssign(id) {
+        currentCTAId = id;
+        document.getElementById('list-view').style.display   = 'none';
+        document.getElementById('assign-view').style.display = 'block';
+        document.getElementById('assign-tbody').innerHTML    = '<tr><td colspan="3" style="text-align:center;padding:2rem;"><div class="spinner"></div></td></tr>';
+        document.getElementById('inscrits-list').innerHTML   = '<div class="loading"><div class="spinner"></div></div>';
+
+        // 1. Recuperer le CTA
+        var resCTA = await db.from('cta').select('id, nom, compo_id, compo(name)').eq('id', id).single();
+        if (resCTA.error || !resCTA.data) {
+            showAlert('alert-assign', 'Erreur chargement CTA : ' + (resCTA.error ? resCTA.error.message : 'inconnu'), 'error');
+            return;
+        }
+        var cta = resCTA.data;
+        currentCompoId = cta.compo_id;
+        document.getElementById('assign-title').textContent = (cta.compo ? cta.compo.name : '') + ' — ' + cta.nom;
+
+        // 2. Recuperer les slots de la compo (sans join sur role)
+        var resPersons = await db.from('persons')
+            .select('id, person_number, role')
+            .eq('compo_id', cta.compo_id)
+            .order('person_number');
+        currentPersons = resPersons.data || [];
+
+        // 3. Recuperer les inscrits
+        var resInscrits = await db.from('inscription').select('pseudo, joue').eq('cta_id', id);
+        var inscrits = resInscrits.data || [];
+
+        // 4. Recuperer les PF existants
+        var resPF = await db.from('pf').select('role, personne').eq('cta_id', id);
+        var pfMap = {};
+        (resPF.data || []).forEach(function(p) { pfMap[Number(p.role)] = p.personne; });
+
+        // 5. Construire la map nom_role -> id_role depuis allRoles
+        var roleNameToId = {};
+        allRoles.forEach(function(r) { roleNameToId[r.nom] = r.id_role; });
+
+        // 6. Construire la map nom_role -> grp
+        var roleNameToGrp = {};
+        allRoles.forEach(function(r) { roleNameToGrp[r.nom] = r.grp; });
+
+        // 7. Afficher la liste des inscrits
+        var inscritsList = document.getElementById('inscrits-list');
+        if (!inscrits.length) {
+            inscritsList.innerHTML = '<p style="color:var(--text-muted);font-size:0.9rem;font-style:italic;">Aucun inscrit.</p>';
+        } else {
+            var html = '';
+            inscrits.forEach(function(i) {
+                var roles = i.joue ? i.joue.split(',').filter(Boolean) : [];
+                // Convertir les ids en noms de roles
+                var roleNames = roles.map(function(rid) {
+                    var found = allRoles.find(function(r) { return String(r.id_role) === String(rid); });
+                    return found ? found.nom : rid;
+                });
+                html += '<div style="padding:0.5rem 0;border-bottom:1px solid var(--border);">'
+                    + '<div style="font-weight:600;color:var(--gold-light)">' + i.pseudo + '</div>'
+                    + '<div style="font-size:0.75rem;color:var(--text-muted)">' + (roleNames.join(', ') || 'Aucun role') + '</div>'
+                    + '</div>';
+            });
+            inscritsList.innerHTML = html;
+        }
+
+        // 8. Construire le tableau d'assignation
+        var tbody = document.getElementById('assign-tbody');
+        tbody.innerHTML = '';
+
+        currentPersons.forEach(function(p, idx) {
+            var grp             = roleNameToGrp[p.role] || '';
+            var roleId          = roleNameToId[p.role];
+            var existingPers    = pfMap[idx] || '';
+            var pfNum           = Math.floor(idx / 20) + 1;
+
+            // Inscrits ayant ce role dans leurs preferences
+            var compatibles = inscrits.filter(function(i) {
+                var joueIds = i.joue ? i.joue.split(',') : [];
+                return roleId && joueIds.includes(String(roleId));
+            });
+
+            // Construire les options
+            var options = '<option value=""></option>';
+            compatibles.forEach(function(i) {
+                var sel = (i.pseudo === existingPers) ? ' selected' : '';
+                options += '<option value="' + i.pseudo + '"' + sel + '>' + i.pseudo + '</option>';
+            });
+            // Si la personne assignee n'est pas dans les compatibles, l'ajouter quand meme
+            if (existingPers && !compatibles.find(function(i) { return i.pseudo === existingPers; })) {
+                options += '<option value="' + existingPers + '" selected>' + existingPers + ' (manuel)</option>';
+            }
+            // Ajouter TOUS les inscrits en option secondaire (pour assignation manuelle)
+            inscrits.forEach(function(i) {
+                if (!compatibles.find(function(c) { return c.pseudo === i.pseudo; })) {
+                    var sel = (i.pseudo === existingPers) ? ' selected' : '';
+                    options += '<option value="' + i.pseudo + '"' + sel + '>~ ' + i.pseudo + '</option>';
+                }
+            });
+
+            var tr = document.createElement('tr');
+            tr.innerHTML = '<td style="color:var(--text-muted);font-size:0.8rem;">PF ' + pfNum + '</td>'
+                + '<td><span class="badge badge-' + grp + '">' + p.role + '</span></td>'
+                + '<td><select data-slot="' + idx + '" style="width:100%;padding:0.3rem 0.5rem;font-size:0.85rem;">'
+                + options
+                + '</select></td>';
+            tbody.appendChild(tr);
+        });
+    }
+
+    // ── SAVE PF ──────────────────────────────────────────────
+    async function savePF() {
+        if (!currentCTAId) return;
+
+        var selects = document.querySelectorAll('#assign-tbody select[data-slot]');
+        var rows = [];
+        selects.forEach(function(sel) {
+            rows.push({
+                cta_id:   currentCTAId,
+                role:     parseInt(sel.dataset.slot),
+                personne: sel.value || ''
+            });
+        });
+
+        if (!rows.length) return showAlert('alert-assign', 'Aucun slot a enregistrer.', 'error');
+
+        // Supprimer les anciens PF puis inserer
+        var resDel = await db.from('pf').delete().eq('cta_id', currentCTAId);
+        if (resDel.error) return showAlert('alert-assign', 'Erreur suppression : ' + resDel.error.message, 'error');
+
+        var resIns = await db.from('pf').insert(rows);
+        if (resIns.error) return showAlert('alert-assign', 'Erreur enregistrement : ' + resIns.error.message, 'error');
+
+        showAlert('alert-assign', 'PF enregistres avec succes !', 'success');
+    }
+
+    // ── NAVIGATION ───────────────────────────────────────────
+    function backToList() {
+        document.getElementById('assign-view').style.display = 'none';
+        document.getElementById('list-view').style.display   = 'block';
+        currentCTAId   = null;
+        currentCompoId = null;
+        currentPersons = [];
+        loadCTAs();
+    }
+
+    function showAlert(elId, msg, type) {
+        var el = document.getElementById(elId);
+        el.textContent = msg;
+        el.className   = 'alert show alert-' + type;
+        setTimeout(function() { el.className = 'alert'; }, 5000);
+    }
+
+    init();
+    </script>
+</body>
+</html>
